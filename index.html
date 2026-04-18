@@ -1,0 +1,304 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <title>CEDENAR GIS + MAPA</title>
+
+    <!-- Librerías -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+
+    <link rel="stylesheet" href="https://unpkg.com/leaflet/dist/leaflet.css"/>
+    <script src="https://unpkg.com/leaflet/dist/leaflet.js"></script>
+
+    <style>
+        *{box-sizing:border-box}
+        body{
+            margin:0;
+            font-family:Arial,Helvetica,sans-serif;
+            background:#111827;
+            color:white;
+        }
+        .container{
+            display:flex;
+            height:100vh;
+        }
+        .panel{
+            width:38%;
+            min-width:360px;
+            padding:15px;
+            background:#1f2937;
+            overflow:auto;
+        }
+        #map{
+            flex:1;
+            height:100vh;
+        }
+        h2{
+            margin-top:0;
+        }
+        input{
+            width:100%;
+            margin:6px 0;
+            padding:8px;
+        }
+        button{
+            width:100%;
+            padding:10px;
+            margin:5px 0;
+            border:none;
+            border-radius:6px;
+            cursor:pointer;
+            font-weight:bold;
+        }
+        .btn1{background:#22c55e;color:#fff;}
+        .btn2{background:#3b82f6;color:#fff;}
+        table{
+            width:100%;
+            border-collapse:collapse;
+            margin-top:10px;
+            font-size:13px;
+        }
+        th,td{
+            border:1px solid #374151;
+            padding:5px;
+            text-align:center;
+        }
+        thead{
+            background:#111827;
+            position:sticky;
+            top:0;
+        }
+        .estado{
+            margin-top:8px;
+            font-size:13px;
+            color:#d1d5db;
+        }
+    </style>
+</head>
+
+<body>
+
+<div class="container">
+
+    <div class="panel">
+        <h2>🛰 CEDENAR GIS</h2>
+
+        <input type="file" id="fileInput" accept=".kmz,.kml">
+        <input type="file" id="plantillaExcel" accept=".xlsx">
+
+        <button class="btn1" onclick="procesarArchivo()">Procesar KMZ / KML</button>
+        <button class="btn2" onclick="exportarExcel()">Exportar Excel</button>
+
+        <div class="estado" id="estado">Esperando archivo...</div>
+
+        <table>
+            <thead>
+            <tr>
+                <th>NODO</th>
+                <th>NOMBRE</th>
+                <th>LAT</th>
+                <th>LON</th>
+            </tr>
+            </thead>
+            <tbody id="tabla"></tbody>
+        </table>
+    </div>
+
+    <div id="map"></div>
+
+</div>
+
+<script>
+
+    let datos = [];
+    let markers = [];
+    let bounds = [];
+
+    /* MAPA */
+    const map = L.map('map').setView([1.2, -77.28], 13);
+
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{
+        maxZoom:19,
+        attribution:'© OpenStreetMap'
+    }).addTo(map);
+
+    /* PROCESAR KMZ/KML */
+    async function procesarArchivo(){
+
+        const file = document.getElementById("fileInput").files[0];
+
+        if(!file){
+            alert("Selecciona un archivo KMZ o KML");
+            return;
+        }
+
+        document.getElementById("estado").textContent = "Procesando archivo...";
+
+        let kmlText = "";
+
+        try{
+
+            if(file.name.toLowerCase().endsWith(".kmz")){
+
+                const zip = await JSZip.loadAsync(file);
+                let kmlFile = null;
+
+                zip.forEach((path,entry)=>{
+                    if(path.toLowerCase().endsWith(".kml")){
+                        kmlFile = entry;
+                    }
+                });
+
+                if(!kmlFile){
+                    alert("El KMZ no contiene archivo KML");
+                    return;
+                }
+
+                kmlText = await kmlFile.async("text");
+
+            }else{
+                kmlText = await file.text();
+            }
+
+            leerKML(kmlText);
+
+        }catch(error){
+            console.error(error);
+            alert("Error procesando archivo");
+        }
+    }
+
+    /* LEER KML */
+    function leerKML(kmlText){
+
+        const xml = new DOMParser().parseFromString(kmlText,"text/xml");
+        const placemarks = xml.getElementsByTagName("Placemark");
+
+        datos = [];
+        bounds = [];
+
+        /* limpiar tabla */
+        document.getElementById("tabla").innerHTML = "";
+
+        /* limpiar marcadores */
+        markers.forEach(m=>map.removeLayer(m));
+        markers = [];
+
+        let i = 1;
+
+        for(const pm of placemarks){
+
+            const nombre = pm.getElementsByTagName("name")[0]?.textContent || "Sin nombre";
+            const coord = pm.getElementsByTagName("coordinates")[0];
+
+            if(!coord) continue;
+
+            const partes = coord.textContent.trim().split(",");
+
+            const lon = parseFloat(partes[0]);
+            const lat = parseFloat(partes[1]);
+
+            if(isNaN(lat) || isNaN(lon)) continue;
+
+            datos.push({nombre,lat,lon});
+            bounds.push([lat,lon]);
+
+            /* tabla */
+            document.getElementById("tabla").innerHTML += `
+                <tr>
+                    <td>${i}</td>
+                    <td>${nombre}</td>
+                    <td>${lat}</td>
+                    <td>${lon}</td>
+                </tr>
+            `;
+
+            /* marcador */
+            const marker = L.marker([lat,lon])
+                .addTo(map)
+                .bindPopup(`<b>${nombre}</b><br>Lat: ${lat}<br>Lon: ${lon}`);
+
+            markers.push(marker);
+
+            i++;
+        }
+
+        /* Ajustar mapa */
+        if(bounds.length > 0){
+            map.fitBounds(bounds,{padding:[30,30]});
+        }
+
+        document.getElementById("estado").textContent =
+            `${datos.length} puntos cargados correctamente`;
+    }
+
+    /* EXPORTAR EXCEL */
+    function exportarExcel(){
+
+        if(datos.length===0){
+            alert("Primero procesa el archivo");
+            return;
+        }
+
+        const input = document.getElementById("plantillaExcel");
+
+        if(input.files.length===0){
+            alert("Carga la plantilla Excel");
+            return;
+        }
+
+        const file = input.files[0];
+        const reader = new FileReader();
+
+        reader.onload = function(e){
+
+            const data = new Uint8Array(e.target.result);
+            const wb = XLSX.read(data,{type:"array"});
+            const ws = wb.Sheets[wb.SheetNames[0]];
+
+            let filaInicial = 8;
+
+            datos.forEach((d,i)=>{
+
+                const fila = filaInicial + i;
+
+                ws["A"+fila] = {t:"n",v:i+1};      // NODO
+                ws["C"+fila] = {t:"s",v:d.nombre}; // NOMBRE
+                ws["F"+fila] = {t:"n",v:d.lat};    // LATITUD
+                ws["I"+fila] = {t:"n",v:d.lon};    // LONGITUD
+            });
+
+            ws["!ref"] = "A1:Q" + (filaInicial + datos.length);
+
+            const wbout = XLSX.write(wb,{
+                bookType:"xlsx",
+                type:"array"
+            });
+
+            const blob = new Blob([wbout],{
+                type:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+            });
+
+            const url = URL.createObjectURL(blob);
+
+            const a = document.createElement("a");
+            a.href = url;
+            a.download = "CEDENAR_MAPA.xlsx";
+            document.body.appendChild(a);
+            a.click();
+
+            setTimeout(()=>{
+                document.body.removeChild(a);
+                URL.revokeObjectURL(url);
+            },100);
+        };
+
+        reader.readAsArrayBuffer(file);
+    }
+
+</script>
+
+</body>
+</html>
